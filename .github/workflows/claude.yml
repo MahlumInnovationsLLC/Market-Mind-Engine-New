@@ -1,0 +1,53 @@
+name: Claude Code
+
+# Claude lane: Claude Code runs here on Colter's Claude subscription (not Grok usage).
+# Start it with "@claude" in an issue, issue comment, PR comment or PR review, or by adding the "claude" label to an issue.
+# Needs the CLAUDE_CODE_OAUTH_TOKEN Actions secret (org-level or repo-level).
+on:
+  issue_comment:
+    types: [created]
+  pull_request_review_comment:
+    types: [created]
+  issues:
+    types: [opened, assigned, labeled]
+  pull_request_review:
+    types: [submitted]
+
+jobs:
+  claude:
+    if: |
+      (github.event_name == 'issue_comment' && contains(github.event.comment.body, '@claude')) ||
+      (github.event_name == 'pull_request_review_comment' && contains(github.event.comment.body, '@claude')) ||
+      (github.event_name == 'pull_request_review' && contains(github.event.review.body, '@claude')) ||
+      (github.event_name == 'issues' && (
+        contains(github.event.issue.body, '@claude') ||
+        contains(github.event.issue.title, '@claude') ||
+        (github.event.action == 'labeled' && github.event.label.name == 'claude')
+      ))
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    # Run cap: one Claude run at a time per repo; extra requests wait in the queue.
+    concurrency:
+      group: claude-${{ github.repository }}
+      cancel-in-progress: false
+    permissions:
+      contents: write
+      pull-requests: write
+      issues: write
+      id-token: write
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v6
+        with:
+          fetch-depth: 1
+
+      - name: Run Claude Code
+        uses: anthropics/claude-code-action@v1
+        with:
+          claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          label_trigger: claude
+          branch_prefix: claude/
+          claude_args: |
+            --max-turns 60
+            --allowedTools "Bash(gh pr create:*),Bash(gh pr view:*),Bash(gh pr list:*)"
+            --append-system-prompt "Mahlum Innovations rules. Work only on a branch whose name starts with claude/ and open a pull request when you are done: use gh pr create, and if you cannot, give the pull request link the action provides. Never push to main and never force-push. Never read, print, commit or edit secrets, tokens or .env files. Use no real patient data or PHI anywhere, including tests, fixtures and comments. If the request or issue mentions a Linear issue ID such as MAH-123, put that ID at the start of the pull request title. Do not merge pull requests. Do not apply Guard labels or any decision labels."
